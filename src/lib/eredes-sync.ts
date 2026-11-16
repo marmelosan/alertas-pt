@@ -125,11 +125,17 @@ function paraTimestamptz(valor: unknown): string | null {
   return new Date(aproximado.getTime() - desvioMin * 60000).toISOString();
 }
 
+interface OrcamentoGeocodificacao {
+  /** Quantos códigos postais NOVOS (sem cache) esta corrida ainda pode geocodificar. */
+  restante: number;
+}
+
 async function prepararAlerta(
   datasetId: string,
   registo: RegistoOpendatasoft,
   cacheGeocodificacao: CacheGeocodificacao,
-  supabase: SupabaseServiceClient
+  supabase: SupabaseServiceClient,
+  orcamentoGeocodificacao: OrcamentoGeocodificacao
 ): Promise<AlertaOficialPreparado | null> {
   const codigoPostal = obterCampo(registo, CAMPOS_CANDIDATOS.codigoPostal);
   const geoPoint = extrairGeoPoint(registo);
@@ -157,13 +163,32 @@ async function prepararAlerta(
     if (cacheHit) {
       ({ lat, lon, concelho, freguesia } = cacheHit);
     } else {
-      // respeita o limite de pedidos/segundo do plano grátis da
-      // LocationIQ — só entra aqui para códigos postais NUNCA vistos
-      // antes (ver seedCacheDaBaseDeDados): a partir da primeira vez que
-      // um código postal é geocodificado, fica guardado para sempre na
-      // tabela geocodificacao_cp, por isso esta espera deixa de somar em
-      // quase todas as sincronizações seguintes.
-      await new Promise((r) => setTimeout(r, 1100));
+      // Este dataset nunca vem com geo_point_2d — passa SEMPRE por aqui
+      // para um código postal nunca visto. Sem orçamento, um dia com
+      // muitos códigos novos de uma vez esgota sozinho o limite de 60s da
+      // Vercel só em sleeps (FUNCTION_INVOCATION_TIMEOUT real, visto em
+      // produção em 2026-11) — e como nada fica gravado nesse caso, a
+      // corrida seguinte tenta exatamente os mesmos códigos e falha outra
+      // vez, indefinidamente. Esgotado o orçamento desta corrida, ignora o
+      // resto (fica "programado"/"ativo" com os dados antigos, ou some do
+      // feed e a corrida seguinte, ≤6h depois, apanha-o) em vez de arriscar
+      // a função inteira morrer sem gravar nada.
+      if (orcamentoGeocodificacao.restante <= 0) {
+        console.warn(
+          `[eredes-sync] orçamento de geocodificação desta corrida esgotado, a adiar código postal "${codigoPostal}" para a próxima`
+        );
+        return null;
+      }
+      orcamentoGeocodificacao.restante--;
+      // Respeita o limite de pedidos/segundo do plano grátis da LocationIQ
+      // — confirmado na documentação oficial: 2 pedidos/segundo (mínimo
+      // 500ms entre pedidos); 550ms dá uma margem pequena sobre esse
+      // mínimo. Era 1100ms (mais do dobro do necessário) até esta
+      // correção — a partir da primeira vez que um código postal é
+      // geocodificado, fica guardado para sempre na tabela
+      // geocodificacao_cp, por isso esta espera deixa de somar em quase
+      // todas as sincronizações seguintes.
+      await new Promise((r) => setTimeout(r, 550));
       const loc = await geocodificarCodigoPostal(codigoPostal);
       if (!loc) {
         console.warn(`[eredes-sync] não consegui geocodificar o código postal "${codigoPostal}"`, registo);
@@ -318,9 +343,16 @@ export async function sincronizarEredes(): Promise<ResultadoSincronizacao> {
   }
 
   const TAMANHO_LOTE = 50;
+  // 25 ainda estourava os 60s da função (visto em produção, 2026-11-16: o
+  // passo demorou 1m0s, mesmo backlog grande de dias de sincronização
+  // parada) — 25*1.1s ≈ 27.5s de sleeps não deixava margem suficiente para
+  // o resto (obterTodosOsRegistos, leitura/escrita em lotes, histórico).
+  // Apertado para 15 (≈16.5s de sleeps) para sobrar mais folga.
+  const ORCAMENTO_GEOCODIFICACAO_NOVA = 15;
 
   const datasets = ["network-scheduling-work"];
-  const preparados: AlertaOficialPreparado[] = [];
+  const idsAtuaisTodos = new Set<string>();
+  const orcamentoGeocodificacao: OrcamentoGeocodificacao = { restante: ORCAMENTO_GEOCODIFICACAO_NOVA };
   let lote: AlertaOficialPreparado[] = [];
   let processados = 0;
   let ignorados = 0;
@@ -349,12 +381,18 @@ export async function sincronizarEredes(): Promise<ResultadoSincronizacao> {
     processados += registos.length;
 
     for (const registo of registos) {
-      const alerta = await prepararAlerta(datasetId, registo, cacheGeocodificacao, supabase);
+      // Calculado para TODOS os registos, mesmo os adiados por falta de
+      // orçamento de geocodificação — é barato (sem geocodificação nenhuma)
+      // e é o que o resolve-por-ausência mais abaixo usa, para nunca marcar
+      // "resolvido" um corte que a E-Redes continua a reportar só porque
+      // esta corrida não teve orçamento para o geocodificar ainda.
+      idsAtuaisTodos.add(gerarExternalId(datasetId, registo));
+
+      const alerta = await prepararAlerta(datasetId, registo, cacheGeocodificacao, supabase, orcamentoGeocodificacao);
       if (!alerta) {
         ignorados++;
         continue;
       }
-      preparados.push(alerta);
       lote.push(alerta);
 
       // Grava em lotes de TAMANHO_LOTE, em vez de um a um (demasiadas
@@ -376,7 +414,7 @@ export async function sincronizarEredes(): Promise<ResultadoSincronizacao> {
   // mudança). Em vez disso: lê só os ids oficiais já ativos na BD, calcula
   // em JS quais não vieram nesta sincronização, e resolve só esses — no
   // dia a dia é uma lista muito mais pequena do que o dataset inteiro.
-  const idsAtuais = new Set(preparados.map((a) => a.external_id));
+  const idsAtuais = idsAtuaisTodos;
   const { data: ativosGuardados, error: erroAtivos } = await supabase
     .from("alertas")
     .select("external_id")
