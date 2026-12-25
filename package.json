@@ -17,7 +17,8 @@
     "next": "^16.4.6",
     "react": "19.3.0",
     "react-dom": "19.3.0",
-    "react-leaflet": "^5.0.0"
+    "react-leaflet": "^5.0.0",
+    "resend": "^6.51.2"
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "^4",

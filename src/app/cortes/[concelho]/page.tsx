@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import Link from "next/link";
 import { obterConcelhoPorSlug, listarAlertasDoConcelho, listarHistoricoDosAlertas } from "@/lib/alertas-server";
 import type { HistoricoAlerta } from "@/lib/alertas-server";
-import { estaAtivo, estaPorConfirmar, estaProgramado } from "@/lib/estado-alerta";
+import { estaAtivo, estaPorConfirmar, estaProgramado, estaProgramadoHoje } from "@/lib/estado-alerta";
 import { formatarDuracao } from "@/lib/tempo";
 import { obterFonteOficial } from "@/lib/fontes";
 import { Breadcrumb } from "@/components/Breadcrumb";
@@ -11,6 +11,8 @@ import { BotaoConfirmar } from "@/components/BotaoConfirmar";
 import { BotaoJaVoltou } from "@/components/BotaoJaVoltou";
 import { Zap, Droplet, ShieldCheck, Users, CheckCircle2 } from "lucide-react";
 import { RegistarVistaConcelho } from "@/components/RegistarVistaConcelho";
+import { BotaoPartilharWhatsApp } from "@/components/BotaoPartilharWhatsApp";
+import { FormularioSubscricaoEmail } from "@/components/FormularioSubscricaoEmail";
 import type { Alerta } from "@/types/alerta";
 
 export const revalidate = 300; // 5 min — conteúdo sempre fresco sem rebuild manual
@@ -39,17 +41,26 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
       ? `Sem falhas ativas em ${concelho} agora, mas ${programados.length} ${programados.length === 1 ? "corte programado" : "cortes programados"} a caminho.`
       : `Sem falhas de água ou luz reportadas em ${concelho} neste momento.`;
 
+  // O título em si (não só a descrição) passa a refletir o estado ao vivo —
+  // "(N Alertas Ativos)" no momento de um apagão real sobe muito a taxa de
+  // cliques nos resultados de pesquisa, face a um título sempre igual.
+  const titulo = ativos.length
+    ? `Falta de Água e Luz em ${concelho} Agora (${ativos.length} ${ativos.length === 1 ? "Alerta Ativo" : "Alertas Ativos"}) | Foi Abaixo`
+    : programados.length
+      ? `Cortes de Água e Luz em ${concelho} (${programados.length} ${programados.length === 1 ? "Corte Programado" : "Cortes Programados"}) | Foi Abaixo`
+      : `Falta de Água e Luz em ${concelho} | Foi Abaixo`;
+
   return {
-    title: `Falta de Água e Luz em ${concelho} | Foi Abaixo`,
+    title: titulo,
     description: descricao,
     alternates: { canonical: `${SITE_URL}/cortes/${slug}` },
     openGraph: {
-      title: `Cortes de água e luz em ${concelho}`,
+      title: titulo,
       description: descricao,
       url: `${SITE_URL}/cortes/${slug}`,
-      images: ["/opengraph-image"],
+      images: [`/cortes/${slug}/opengraph-image`],
     },
-    twitter: { title: `Cortes de água e luz em ${concelho}`, description: descricao },
+    twitter: { title: titulo, description: descricao },
   };
 }
 
@@ -184,6 +195,16 @@ export default async function PaginaConcelho({ params }: PageProps) {
     })),
   };
 
+  // Pergunta dinâmica — ao contrário das duas de baixo (sempre iguais em
+  // qualquer concelho), esta reflete o estado real de HOJE especificamente,
+  // dados oficiais da E-Redes, não os "programados" sem limite de dias que
+  // a secção principal mostra.
+  const programadosHoje = alertas.filter((a) => estaProgramadoHoje(a));
+  const perguntaHoje = `Há cortes programados hoje em ${concelho}?`;
+  const respostaHoje = programadosHoje.length
+    ? `Sim — a E-Redes tem ${programadosHoje.length} ${programadosHoje.length === 1 ? "corte programado" : "cortes programados"} com início hoje em ${concelho}. Vê os detalhes na secção "Programados" acima.`
+    : `Não há, de momento, nenhum corte da E-Redes com início hoje em ${concelho} — mas pode haver para os próximos dias, confirma na secção "Programados" acima.`;
+
   const FAQ_CONCELHO = [
     {
       pergunta: `Como reporto uma falha de água ou luz em ${concelho}?`,
@@ -194,6 +215,10 @@ export default async function PaginaConcelho({ params }: PageProps) {
       pergunta: "Estes dados são oficiais?",
       resposta:
         "Os cortes de luz programados vêm diretamente da E-Redes; a falta de água tem fonte oficial nalguns concelhos (indicada no alerta) e é reportada pela comunidade nos restantes — cada alerta mostra a origem.",
+    },
+    {
+      pergunta: perguntaHoje,
+      resposta: respostaHoje,
     },
   ];
 
@@ -242,6 +267,13 @@ export default async function PaginaConcelho({ params }: PageProps) {
           </p>
         )}
       </header>
+
+      <section className="rounded-xl border border-stone-200 p-4 dark:border-stone-800">
+        <p className="mb-2 text-sm font-semibold text-stone-900 dark:text-stone-50">
+          Recebe um email quando houver novidades em {concelho}
+        </p>
+        <FormularioSubscricaoEmail concelho={concelho} />
+      </section>
 
       {ativos.length > 0 && (
         <ul className="flex flex-col gap-3">
@@ -294,11 +326,15 @@ export default async function PaginaConcelho({ params }: PageProps) {
                 {a.origem === "comunidade" && ` · ${a.contador_votos} confirmações`}
               </p>
               <NotasCorrecao ids={[a.id]} porAlerta={historicoPorAlerta} />
-              {a.origem === "comunidade" && (
-                <div className="mt-2">
-                  <BotaoJaVoltou id={a.id} />
-                </div>
-              )}
+              <div className="mt-2 flex flex-wrap gap-2">
+                {a.origem === "comunidade" && <BotaoJaVoltou id={a.id} />}
+                <BotaoPartilharWhatsApp
+                  tipoServico={a.tipo_servico}
+                  concelho={concelho}
+                  freguesia={a.freguesia}
+                  url={`${SITE_URL}/cortes/${slug}`}
+                />
+              </div>
             </li>
           ))}
         </ul>
@@ -325,11 +361,20 @@ export default async function PaginaConcelho({ params }: PageProps) {
                   {a.freguesia ? ` — ${a.freguesia}` : ""}
                 </p>
                 {a.descricao && <p className="text-sm text-stone-600 dark:text-stone-400">{a.descricao}</p>}
-                <div className="mt-2 flex items-center justify-between gap-2">
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
                   <p className="flex items-center gap-1 text-xs text-stone-500">
                     <Users size={13} className="shrink-0" aria-hidden /> Comunidade · {tempoRelativo(a.criado_em)}
                   </p>
-                  <BotaoConfirmar id={a.id} />
+                  <div className="flex flex-wrap gap-2">
+                    <BotaoPartilharWhatsApp
+                      tipoServico={a.tipo_servico}
+                      concelho={concelho}
+                      freguesia={a.freguesia}
+                      url={`${SITE_URL}/cortes/${slug}`}
+                      contexto="por confirmar"
+                    />
+                    <BotaoConfirmar id={a.id} />
+                  </div>
                 </div>
               </li>
             ))}
@@ -373,9 +418,21 @@ export default async function PaginaConcelho({ params }: PageProps) {
                       "Oficial"
                     );
                   })()}
-                  {a.codigosPostais.length > 0
-                    ? ` · código postal: ${a.codigosPostais.join(", ")}`
-                    : a.zonas > 1 && ` · ${a.zonas} ruas/zonas afetadas`}
+                  {a.codigosPostais.length > 0 ? (
+                    <>
+                      {" · código postal: "}
+                      {a.codigosPostais.map((cp, i) => (
+                        <span key={cp}>
+                          {i > 0 && ", "}
+                          <Link href={`/cortes/cp/${cp}`} className="underline hover:text-stone-700 dark:hover:text-stone-300">
+                            {cp}
+                          </Link>
+                        </span>
+                      ))}
+                    </>
+                  ) : (
+                    a.zonas > 1 && ` · ${a.zonas} ruas/zonas afetadas`
+                  )}
                 </p>
                 <NotasCorrecao ids={a.idsGrupo} porAlerta={historicoPorAlerta} />
               </li>

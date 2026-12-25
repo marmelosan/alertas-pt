@@ -6,6 +6,7 @@ const NAVEGAR = [
   { href: "/", label: "Mapa" },
   { href: "/cortes", label: "Concelhos" },
   { href: "/guias", label: "Guias" },
+  { href: "/estatisticas", label: "Estatísticas" },
   { href: "/faq", label: "FAQ" },
   { href: "/como-verificamos", label: "Como verificamos" },
   { href: "/estado", label: "Estado do sistema" },

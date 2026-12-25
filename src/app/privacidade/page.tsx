@@ -30,7 +30,8 @@ export default function PaginaPrivacidade() {
         <h1 className="text-2xl font-bold text-stone-900 dark:text-stone-50">Privacidade</h1>
         <p className="mt-2 text-stone-600 dark:text-stone-400">
           Resumo curto: não pedimos conta, não sabemos quem és, e arredondamos a tua localização antes de a
-          guardar. O resto desta página explica exatamente como.
+          guardar. A única exceção é se pedires ativamente para ser avisado por email — nesse caso guardamos só
+          esse email e o concelho, nunca mais do que isso. O resto desta página explica exatamente como.
         </p>
       </header>
 
@@ -50,8 +51,19 @@ export default function PaginaPrivacidade() {
           <p className="mt-1">
             O tipo de falha (água/luz), o concelho e freguesia, uma nota opcional que escrevas, e um identificador
             aleatório gerado no teu telemóvel (guardado no armazenamento local do browser, não numa conta) — serve
-            só para limitar quantos reportes podes enviar seguidos, para travar spam. Não pedimos nome, email,
-            telefone, nem criamos nenhuma conta.
+            só para limitar quantos reportes podes enviar seguidos, para travar spam. Para reportar ou consultar o
+            mapa não pedimos nome, email, telefone, nem criamos nenhuma conta.
+          </p>
+        </section>
+
+        <section>
+          <h2 className="font-semibold text-stone-900 dark:text-stone-50">Alertas por email (opcional)</h2>
+          <p className="mt-1">
+            Se escolheres ativamente ser avisado por email sobre um concelho, guardamos só esse email e o nome do
+            concelho — nada mais ligado a ele (nem nome, nem localização, nem histórico de reportes). Pedimos para
+            confirmares a subscrição por email antes de ativar (para ninguém poder inscrever o email de outra
+            pessoa à força), e todos os emails que enviarmos têm um link de cancelamento de um clique. Cancelar
+            apaga o registo todo.
           </p>
         </section>
 

@@ -52,6 +52,11 @@ const FAQ = [
     resposta:
       "Um reporte aparece no mapa assim que é enviado. Outras pessoas na zona podem confirmá-lo (\"Eu também estou sem isto\") ou denunciá-lo se parecer errado — ao fim de 3 denúncias, o alerta é retirado automaticamente do mapa.",
   },
+  {
+    pergunta: "Há uma API para consultar os dados diretamente?",
+    resposta:
+      "Sim — GET /api/publico/alertas devolve em JSON os alertas ativos e programados (filtra por concelho com ?concelho=Nome). É de leitura, sem registo nem chave, com um limite razoável de pedidos por rede.",
+  },
 ];
 
 const jsonLdFAQ = {

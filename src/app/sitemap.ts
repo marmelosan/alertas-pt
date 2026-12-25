@@ -1,5 +1,5 @@
 import type { MetadataRoute } from "next";
-import { listarConcelhosComAlertas } from "@/lib/alertas-server";
+import { listarConcelhosComAlertas, listarCodigosPostaisComAlertas } from "@/lib/alertas-server";
 import { paraSlug } from "@/lib/slug";
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? "https://foiabaixo.vercel.app";
@@ -8,6 +8,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const base: MetadataRoute.Sitemap = [
     { url: SITE_URL, changeFrequency: "always", priority: 1 },
     { url: `${SITE_URL}/cortes`, changeFrequency: "hourly", priority: 0.9 },
+    { url: `${SITE_URL}/estatisticas`, changeFrequency: "daily", priority: 0.6 },
     { url: `${SITE_URL}/faq`, changeFrequency: "monthly", priority: 0.7 },
     { url: `${SITE_URL}/guias`, changeFrequency: "monthly", priority: 0.6 },
     { url: `${SITE_URL}/guias/falta-de-luz`, changeFrequency: "monthly", priority: 0.6 },
@@ -28,7 +29,17 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       changeFrequency: "hourly",
       priority: 0.8,
     }));
-    return [...base, ...paginas];
+
+    // Mesma disciplina anti-"thin content" dos concelhos: só os códigos
+    // postais que já tiveram pelo menos um alerta entram no sitemap.
+    const codigosPostais = await listarCodigosPostaisComAlertas();
+    const paginasCp: MetadataRoute.Sitemap = codigosPostais.map((cp) => ({
+      url: `${SITE_URL}/cortes/cp/${cp}`,
+      changeFrequency: "hourly",
+      priority: 0.7,
+    }));
+
+    return [...base, ...paginas, ...paginasCp];
   } catch (erro) {
     console.error("[sitemap] não consegui listar concelhos, devolvo só a home:", erro);
     return base;

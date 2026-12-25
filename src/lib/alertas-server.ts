@@ -188,6 +188,73 @@ export const listarAlertasDoConcelho = cache(async (concelho: string): Promise<A
   return data ?? [];
 });
 
+/**
+ * Páginas de cauda longa por código postal — só preenche para origem
+ * "oficial" (é o único campo que tem codigo_postal, ver migração 0011),
+ * mas o acesso aqui não depende de saber isso de antemão.
+ */
+export const listarAlertasDoCodigoPostal = cache(async (codigoPostal: string): Promise<Alerta[]> => {
+  const { data, error } = await supabaseBrowser
+    .from("alertas")
+    .select("*")
+    .eq("codigo_postal", codigoPostal)
+    .order("status", { ascending: true })
+    .order("criado_em", { ascending: false });
+
+  if (error) throw error;
+  return data ?? [];
+});
+
+/**
+ * Todos os códigos postais que já tiveram pelo menos um alerta algum dia —
+ * usado pelo sitemap (mesma disciplina anti-"thin content" dos concelhos:
+ * só entra no sitemap quem já teve conteúdo real) e para resolver se um
+ * código postal pedido diretamente tem alguma coisa a mostrar.
+ */
+export const listarCodigosPostaisComAlertas = cache(async (): Promise<string[]> => {
+  const linhas = await paginarTudo<{ codigo_postal: string | null }>((desde, ate) =>
+    supabaseBrowser
+      .from("alertas")
+      .select("codigo_postal", { count: "exact" })
+      .not("codigo_postal", "is", null)
+      .range(desde, ate)
+  );
+  const unicos = new Set(linhas.map((r) => r.codigo_postal).filter((c): c is string => Boolean(c)));
+  return [...unicos];
+});
+
+export interface RankingConcelho {
+  concelho: string;
+  total: number;
+  luz: number;
+  agua: number;
+}
+
+/**
+ * Quantos alertas (de qualquer origem/estado) foram criados por concelho
+ * nos últimos `dias` — dá conteúdo real aos dias calmos (quando não há
+ * nenhuma falha ativa, a home fica vazia; isto não) e é material fácil de
+ * citar para imprensa local. Conta criação, não estado atual — um corte já
+ * resolvido continua a contar para o histórico do mês.
+ */
+export const listarRankingConcelhos = cache(async (dias: number): Promise<RankingConcelho[]> => {
+  const desde = new Date(Date.now() - dias * 24 * 60 * 60 * 1000).toISOString();
+  const linhas = await paginarTudo<Pick<Alerta, "concelho" | "tipo_servico">>((de, ate) =>
+    supabaseBrowser.from("alertas").select("concelho, tipo_servico", { count: "exact" }).gte("criado_em", desde).range(de, ate)
+  );
+
+  const porConcelho = new Map<string, RankingConcelho>();
+  for (const linha of linhas) {
+    const atual = porConcelho.get(linha.concelho) ?? { concelho: linha.concelho, total: 0, luz: 0, agua: 0 };
+    atual.total++;
+    if (linha.tipo_servico === "luz") atual.luz++;
+    else atual.agua++;
+    porConcelho.set(linha.concelho, atual);
+  }
+
+  return [...porConcelho.values()].sort((a, b) => b.total - a.total);
+});
+
 export interface HistoricoAlerta {
   alerta_id: string;
   campo: string;
