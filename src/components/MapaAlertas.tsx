@@ -36,27 +36,30 @@ import {
 import { FiltroServico } from "@/components/FiltroServico";
 import { FormularioReporte } from "@/components/FormularioReporte";
 import { BuscaLocal } from "@/components/BuscaLocal";
+import { SeletorRegiao } from "@/components/SeletorRegiao";
 import type { ResultadoBusca } from "@/lib/geo";
 import { paraSlug } from "@/lib/slug";
+import { REGIOES, concelhoParaRegiao, regiaoParaCoordenada, type Regiao } from "@/lib/regioes";
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? "https://foiabaixo.vercel.app";
 
-// Caixa que enquadra Portugal continental — usada em vez de um center+zoom
-// fixo, que em ecrãs largos acabava por mostrar mais Espanha que Portugal.
-const LIMITES_PORTUGAL: [[number, number], [number, number]] = [
-  [36.85, -9.6], // sudoeste (perto de Sagres)
-  [42.2, -6.1], // nordeste (perto de Bragança)
-];
-
-// Fora disto não há dados nenhuns — evita que a pessoa se perca a arrastar
-// o mapa para o meio do Atlântico ou de Espanha.
-const LIMITES_MAXIMOS: [[number, number], [number, number]] = [
-  [35.5, -12],
-  [43.5, -5],
-];
-
 type EstadoVisual = EstadoVisualMarcador;
 type AlertaComEstado = Alerta & { estadoVisual: EstadoVisual };
+
+/**
+ * minZoom por região, não um valor só — este contentor é largo/flexível
+ * (ao contrário da caixa estreita de MapaConcelhos), mas os Açores
+ * continuam muito mais largos que altos (~6,6° de longitude para só ~2,9°
+ * de latitude). Um minZoom baixo de mais nunca corta o arquipélago (só
+ * afasta mais); alto de mais é que arriscava cortar pontas — por isso
+ * fica deliberadamente generoso. `continente` mantém o 7 original (ver
+ * nota mais abaixo sobre porque não é 8).
+ */
+const MIN_ZOOM_POR_REGIAO: Record<Regiao, number> = {
+  continente: 7,
+  acores: 5,
+  madeira: 7,
+};
 
 /** Captura cliques no mapa — só ativo quando estamos em modo "reportar". */
 function CapturarCliques({ ativo, onClique }: { ativo: boolean; onClique: (lat: number, lng: number) => void }) {
@@ -77,12 +80,17 @@ function CentrarMapa({ coord }: { coord: { lat: number; lng: number } | null }) 
   return null;
 }
 
-/** Volta à vista de Portugal inteiro — incrementa `gatilho` para disparar. */
-function VerPortugalTodo({ gatilho }: { gatilho: number }) {
+/**
+ * Volta à vista da região inteira (continente ou arquipélago) — incrementa
+ * `gatilho` para disparar. `bounds` nunca muda durante a vida deste
+ * componente (muda de região = o <MapContainer> todo remonta via `key`),
+ * por isso incluí-lo nas dependências é seguro e não dispara nada à toa.
+ */
+function VerRegiaoToda({ gatilho, bounds }: { gatilho: number; bounds: [[number, number], [number, number]] }) {
   const map = useMap();
   useEffect(() => {
-    if (gatilho > 0) map.fitBounds(LIMITES_PORTUGAL);
-  }, [gatilho, map]);
+    if (gatilho > 0) map.fitBounds(bounds);
+  }, [gatilho, bounds, map]);
   return null;
 }
 
@@ -125,6 +133,7 @@ export function MapaAlertas() {
   // a partir de sm: ficam sempre visíveis, independente destes estados.
   const [pesquisaAberta, setPesquisaAberta] = useState(false);
   const [legendaAberta, setLegendaAberta] = useState(false);
+  const [regiao, setRegiao] = useState<Regiao>("continente");
 
   // o aviso desaparece sozinho ao fim de uns segundos — não obriga a pessoa a fechar à mão
   useEffect(() => {
@@ -189,10 +198,13 @@ export function MapaAlertas() {
     return () => window.removeEventListener("online", tentarEnviarFila);
   }, []);
 
-  const alertasVisiveis = useMemo(
-    () => (filtro === "todos" ? alertas : alertas.filter((a) => a.tipo_servico === filtro)),
-    [alertas, filtro]
-  );
+  // Filtra por região antes de qualquer outra coisa — Continente, Açores
+  // e Madeira são vistas de mapa separadas (ver regioes.ts), não um filtro
+  // normal sobre os mesmos dados.
+  const alertasVisiveis = useMemo(() => {
+    const daRegiao = alertas.filter((a) => concelhoParaRegiao(a.concelho) === regiao);
+    return filtro === "todos" ? daRegiao : daRegiao.filter((a) => a.tipo_servico === filtro);
+  }, [alertas, filtro, regiao]);
 
   // Só os programados de HOJE ganham pin no mapa da home — os de outros
   // dias já estão todos em /cortes ("alertas programados"), e põe-los
@@ -201,9 +213,10 @@ export function MapaAlertas() {
   // para /cortes) continua a avisar do panorama completo.
   const programadosVisiveis = useMemo(() => {
     const agora = new Date();
-    const deHoje = programados.filter((a) => estaProgramadoHoje(a, agora));
+    const daRegiao = programados.filter((a) => concelhoParaRegiao(a.concelho) === regiao);
+    const deHoje = daRegiao.filter((a) => estaProgramadoHoje(a, agora));
     return filtro === "todos" ? deHoje : deHoje.filter((a) => a.tipo_servico === filtro);
-  }, [programados, filtro]);
+  }, [programados, filtro, regiao]);
 
   // Os dois juntos, cada um já rotulado com o estado que decide o visual
   // (ícone + conteúdo do popup) — evita recalcular "por confirmar" em
@@ -223,11 +236,14 @@ export function MapaAlertas() {
 
   // Resumo por concelho para o aviso acima do mapa — não é preciso mostrar
   // cada corte um a um aqui (isso já existe em detalhe em /cortes), só dar
-  // a indicação de que há algo agendado e onde.
+  // a indicação de que há algo agendado e onde. Filtrado pela região
+  // atual, senão o aviso falava de concelhos que nem aparecem no mapa
+  // (de uma região diferente da que está à vista).
   const concelhosProgramados = useMemo(() => {
-    const unicos = [...new Set(programados.map((a) => a.concelho))];
+    const daRegiao = programados.filter((a) => concelhoParaRegiao(a.concelho) === regiao);
+    const unicos = [...new Set(daRegiao.map((a) => a.concelho))];
     return unicos.sort((a, b) => a.localeCompare(b, "pt"));
-  }, [programados]);
+  }, [programados, regiao]);
 
   async function confirmar(id: string) {
     try {
@@ -303,6 +319,11 @@ export function MapaAlertas() {
       (posicao) => {
         setALocalizar(false);
         const coord = { lat: posicao.coords.latitude, lng: posicao.coords.longitude };
+        // Se a localização real cair fora da região à vista (ex.: nos
+        // Açores com o mapa ainda no Continente), troca de região primeiro
+        // — senão o centrar abaixo tentava sair da área que o maxBounds
+        // da região atual permite, e não acontecia nada visível.
+        setRegiao(regiaoParaCoordenada(coord.lat, coord.lng));
         setPontoPendente(coord);
         setFoco(coord);
         registarEvento("localizacao_usada");
@@ -322,6 +343,9 @@ export function MapaAlertas() {
   }
 
   function selecionarBusca(local: ResultadoBusca) {
+    // Mesma razão do "Falta aqui agora": um resultado de pesquisa pode
+    // cair numa ilha mesmo com o mapa ainda no Continente (ou vice-versa).
+    setRegiao(regiaoParaCoordenada(local.latitude, local.longitude));
     setFoco({ lat: local.latitude, lng: local.longitude });
     registarPesquisaUsada();
   }
@@ -429,6 +453,10 @@ export function MapaAlertas() {
         </button>
       </div>
 
+      <div className="relative z-[1000] flex items-center justify-center border-b border-stone-200 bg-white px-4 py-1.5 dark:border-stone-800 dark:bg-stone-950">
+        <SeletorRegiao regiao={regiao} onChange={setRegiao} />
+      </div>
+
       {/*
         Pesquisa e legenda, no telemóvel, ficam escondidas atrás de dois
         botões compactos numa única linha (em vez de uma linha inteira cada
@@ -466,7 +494,7 @@ export function MapaAlertas() {
           onClick={() => setResetContagem((c) => c + 1)}
           className="min-h-11 flex items-center gap-1.5 rounded-full bg-stone-100 px-4 py-2 text-sm font-semibold text-stone-700 dark:bg-stone-800 dark:text-stone-200"
         >
-          <MapIcon size={16} aria-hidden /> Portugal todo
+          <MapIcon size={16} aria-hidden /> Ver {REGIOES[regiao].nome.toLowerCase()} todo
         </button>
       </div>
 
@@ -535,10 +563,11 @@ export function MapaAlertas() {
 
       <div className="relative flex-1">
         <MapContainer
-          bounds={LIMITES_PORTUGAL}
-          maxBounds={LIMITES_MAXIMOS}
+          key={regiao}
+          bounds={REGIOES[regiao].bounds}
+          maxBounds={REGIOES[regiao].maxBounds}
           maxBoundsViscosity={0.8}
-          minZoom={7}
+          minZoom={MIN_ZOOM_POR_REGIAO[regiao]}
           zoomControl={false}
           className="absolute inset-0 mapa-base-neutro"
         >
@@ -570,7 +599,7 @@ export function MapaAlertas() {
             }}
           />
           <CentrarMapa coord={foco} />
-          <VerPortugalTodo gatilho={resetContagem} />
+          <VerRegiaoToda gatilho={resetContagem} bounds={REGIOES[regiao].bounds} />
           <AjustaTamanho />
 
           {marcadores.map((alerta) => {

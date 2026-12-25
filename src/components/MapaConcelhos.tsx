@@ -14,16 +14,21 @@ import { formatarDataHora } from "@/lib/tempo";
 import { obterFonteOficial } from "@/lib/fontes";
 import { registarAberturaMarcador } from "@/lib/analytics";
 import type { AlertaMapaConcelho, ConcelhosAtivosPorOrigem } from "@/lib/alertas-server";
+import { REGIOES, concelhoParaRegiao, type Regiao } from "@/lib/regioes";
+import { SeletorRegiao } from "@/components/SeletorRegiao";
 
-const LIMITES_PORTUGAL: [[number, number], [number, number]] = [
-  [36.85, -9.6],
-  [42.2, -6.1],
-];
-
-const LIMITES_MAXIMOS: [[number, number], [number, number]] = [
-  [35.5, -12],
-  [43.5, -5],
-];
+/**
+ * minZoom por região — esta caixa é estreita e alta (260-380px de largura
+ * fixa, ver o contentor mais abaixo), por isso os Açores (muito mais
+ * largos que altos) precisam de um minZoom bem mais baixo que o
+ * continente para não ficarem cortados ao enquadrar a bounds inicial.
+ * Madeira é compacta, fica parecida ao continente.
+ */
+const MIN_ZOOM_POR_REGIAO: Record<Regiao, number> = {
+  continente: 6,
+  acores: 3,
+  madeira: 6,
+};
 
 // O polígono é só o contorno/fundo neutro do concelho (clicável para
 // navegar) — quem diz onde há alertas são só os pins, não o polígono
@@ -71,6 +76,7 @@ export function MapaConcelhos({
 }) {
   const [geojson, setGeojson] = useState<FeatureCollection<Geometry, ConcelhoProperties> | null>(null);
   const [zoom, setZoom] = useState(6);
+  const [regiao, setRegiao] = useState<Regiao>("continente");
   const router = useRouter();
   const oficiaisSlugs = new Set(concelhosAtivos.oficial.map(paraSlug));
   const comunidadeSlugs = new Set(concelhosAtivos.comunidade.map(paraSlug));
@@ -94,6 +100,13 @@ export function MapaConcelhos({
     }
   }, [zoom]);
 
+  // Troca de região remonta o <MapContainer> (key={regiao}) — as camadas
+  // antigas deixam de existir, por isso a lista teria entradas apontando
+  // para layers já destruídas se não fosse limpa aqui.
+  useEffect(() => {
+    camadasRef.current = [];
+  }, [regiao]);
+
   if (!geojson) {
     return (
       <div className="mx-auto flex h-[480px] w-[260px] items-center justify-center text-sm text-stone-500 sm:h-[600px] sm:w-[325px] lg:h-[700px] lg:w-[380px]">
@@ -101,6 +114,12 @@ export function MapaConcelhos({
       </div>
     );
   }
+
+  const geojsonDaRegiao: FeatureCollection<Geometry, ConcelhoProperties> = {
+    ...geojson,
+    features: geojson.features.filter((f) => concelhoParaRegiao(f.properties.con_name) === regiao),
+  };
+  const pontosDaRegiao = pontos.filter((p) => concelhoParaRegiao(p.concelho) === regiao);
 
   // Mesmo estilo para todos os concelhos — a cor já não diz se há alertas
   // ou não (isso é com os pins). Transparente o suficiente para o mapa de
@@ -125,11 +144,14 @@ export function MapaConcelhos({
   };
 
   return (
-    <div className="mx-auto h-[480px] w-[260px] overflow-hidden rounded-lg border border-stone-200 sm:h-[600px] sm:w-[325px] lg:h-[700px] lg:w-[380px] dark:border-stone-800">
+    <div className="mx-auto flex w-[260px] flex-col gap-2 sm:w-[325px] lg:w-[380px]">
+      <SeletorRegiao regiao={regiao} onChange={setRegiao} />
+      <div className="h-[480px] w-full overflow-hidden rounded-lg border border-stone-200 sm:h-[600px] lg:h-[700px] dark:border-stone-800">
       <MapContainer
-        bounds={LIMITES_PORTUGAL}
-        maxBounds={LIMITES_MAXIMOS}
-        minZoom={6}
+        key={regiao}
+        bounds={REGIOES[regiao].bounds}
+        maxBounds={REGIOES[regiao].maxBounds}
+        minZoom={MIN_ZOOM_POR_REGIAO[regiao]}
         maxZoom={13}
         className="h-full w-full mapa-base-neutro"
         scrollWheelZoom={false}
@@ -140,14 +162,14 @@ export function MapaConcelhos({
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
         />
         <ZoomControl position="bottomright" />
-        <GeoJSON data={geojson} style={estilo} onEachFeature={aoAdicionarFeature} />
+        <GeoJSON data={geojsonDaRegiao} style={estilo} onEachFeature={aoAdicionarFeature} />
 
         {/* Pins no sítio exato de cada alerta, mesmo visual do mapa da
             home — ao contrário do preenchimento do polígono acima, não
             dependem do nome do concelho bater certo com o GeoJSON, por
             isso aparecem no sítio certo mesmo quando a geocodificação
             devolve um nome ligeiramente diferente do nome oficial. */}
-        {pontos.map((ponto) => (
+        {pontosDaRegiao.map((ponto) => (
           <Marker
             key={ponto.id}
             position={[ponto.latitude, ponto.longitude]}
@@ -215,6 +237,7 @@ export function MapaConcelhos({
 
         <SeguidorDeZoom onZoom={setZoom} />
       </MapContainer>
+    </div>
     </div>
   );
 }
