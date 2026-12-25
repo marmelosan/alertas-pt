@@ -7,6 +7,7 @@ import { obterFonteOficial } from "@/lib/fontes";
 import { tempoRelativo, formatarDataHora } from "@/lib/tempo";
 import { paraSlug } from "@/lib/slug";
 import { Breadcrumb } from "@/components/Breadcrumb";
+import { RegistarVistaCodigoPostal } from "@/components/RegistarVistaCodigoPostal";
 import { Zap, Droplet, ShieldCheck } from "lucide-react";
 
 export const revalidate = 300;
@@ -89,6 +90,7 @@ export default async function PaginaCodigoPostal({ params }: PageProps) {
   return (
     <div className="mx-auto flex max-w-2xl flex-1 flex-col gap-6 px-4 py-8">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
+      <RegistarVistaCodigoPostal codigo={codigo} />
 
       <Breadcrumb
         trilha={[

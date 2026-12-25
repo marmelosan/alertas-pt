@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Mail } from "lucide-react";
+import { registarSubscricaoAlerta } from "@/lib/analytics";
 
 type Estado = "por_escrever" | "a_enviar" | "sucesso" | "erro";
 
@@ -29,6 +30,7 @@ export function FormularioSubscricaoEmail({ concelho }: { concelho: string }) {
       }
       setMensagem(dados.mensagem ?? "Verifica o teu email para confirmar.");
       setEstado("sucesso");
+      registarSubscricaoAlerta(concelho);
     } catch {
       setMensagem("erro de ligação, tenta outra vez");
       setEstado("erro");

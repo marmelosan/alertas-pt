@@ -1,4 +1,7 @@
+"use client";
+
 import { MessageCircle } from "lucide-react";
+import { registarPartilhaWhatsApp } from "@/lib/analytics";
 
 interface Props {
   tipoServico: "agua" | "luz";
@@ -26,6 +29,7 @@ export function BotaoPartilharWhatsApp({ tipoServico, concelho, freguesia, url, 
       href={href}
       target="_blank"
       rel="noopener noreferrer"
+      onClick={() => registarPartilhaWhatsApp(tipoServico, concelho)}
       className="flex min-h-9 items-center gap-1.5 rounded-lg border border-stone-300 px-3 text-xs font-semibold text-stone-700 dark:border-stone-700 dark:text-stone-300"
     >
       <MessageCircle size={14} className="shrink-0" aria-hidden />

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Zap, Droplet, TrendingUp } from "lucide-react";
 import { Breadcrumb } from "@/components/Breadcrumb";
+import { RegistarVistaEstatisticas } from "@/components/RegistarVistaEstatisticas";
 import { listarRankingConcelhos } from "@/lib/alertas-server";
 import { paraSlug } from "@/lib/slug";
 
@@ -46,6 +47,7 @@ export default async function PaginaEstatisticas() {
   return (
     <div className="mx-auto flex max-w-2xl flex-1 flex-col gap-6 px-4 py-8">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
+      <RegistarVistaEstatisticas />
 
       <Breadcrumb trilha={[{ label: "Estatísticas" }]} />
 

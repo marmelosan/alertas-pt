@@ -1,4 +1,5 @@
 import type { TipoServico } from "@/types/alerta";
+import type { Regiao } from "@/lib/regioes";
 
 // window.dataLayer já vem tipado pelo @next/third-parties/google.
 
@@ -71,16 +72,34 @@ export function registarVistaConcelho(concelho: string) {
   registarEvento("concelho_page_view", { concelho });
 }
 
-/**
- * Prontas a usar — ainda não há nenhuma funcionalidade de "subscrever
- * alertas de um concelho" no site, por isso nada chama estas funções
- * neste momento. Ficam aqui já com a assinatura certa para quando essa
- * funcionalidade existir.
- */
+export function registarVistaCodigoPostal(codigo: string) {
+  registarEvento("codigo_postal_page_view", { codigo });
+}
+
+export function registarVistaEstatisticas() {
+  registarEvento("estatisticas_page_view");
+}
+
+export function registarPartilhaWhatsApp(tipo_servico: TipoServico, concelho: string) {
+  registarEvento("partilha_whatsapp", { tipo_servico, concelho });
+}
+
+export function registarTrocaRegiao(regiao: Regiao) {
+  registarEvento("regiao_trocada", { regiao });
+}
+
 export function registarSubscricaoAlerta(concelho: string) {
   registarEvento("alert_subscribe", { concelho });
 }
 
+/**
+ * A confirmação (clique no email) e o cancelamento acontecem numa rota
+ * de API que devolve HTML cru, sem o GTM carregado — por isso não há como
+ * disparar estes dois eventos a partir de lá sem montar o Measurement
+ * Protocol do lado do servidor. Os números fiáveis para isso são os da
+ * própria tabela subscricoes_email no Supabase (confirmado_em IS NOT NULL
+ * / linhas apagadas), não o GA4. Esta função fica por chamar por agora.
+ */
 export function registarCancelamentoSubscricaoAlerta(concelho: string) {
   registarEvento("alert_unsubscribe", { concelho });
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { LISTA_REGIOES, type Regiao } from "@/lib/regioes";
+import { registarTrocaRegiao } from "@/lib/analytics";
 
 /** Trocar entre Continente/Açores/Madeira — cada um é um recorte geográfico próprio do mapa, não um filtro sobre os mesmos dados. */
 export function SeletorRegiao({ regiao, onChange }: { regiao: Regiao; onChange: (r: Regiao) => void }) {
@@ -10,7 +11,10 @@ export function SeletorRegiao({ regiao, onChange }: { regiao: Regiao; onChange: 
         <button
           key={r.id}
           type="button"
-          onClick={() => onChange(r.id)}
+          onClick={() => {
+            onChange(r.id);
+            registarTrocaRegiao(r.id);
+          }}
           aria-pressed={regiao === r.id}
           className={`min-h-9 shrink-0 rounded-full px-2.5 text-xs font-semibold transition-colors sm:px-3 ${
             regiao === r.id
