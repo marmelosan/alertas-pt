@@ -1,0 +1,26 @@
+name: Notificar subscritores por email
+
+on:
+  schedule:
+    # De 30 em 30 min, a :07 e a :37 — minuto deslocado do :00/:30 de
+    # propósito (ver sync-eredes.yml e a correção de 2026-12-17: agendar
+    # em cima da hora/meia-hora é precisamente o que o GitHub avisa ser o
+    # pior momento, mais risco de atraso/descarte do run).
+    - cron: "7,37 * * * *"
+  workflow_dispatch: {}
+
+jobs:
+  notificar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Chamar /api/subscricoes/notificar
+        run: |
+          status=$(curl -s -o /tmp/resposta.json -w "%{http_code}" \
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
+            "${{ vars.SITE_URL || 'https://alertas-pt.vercel.app' }}/api/subscricoes/notificar")
+          echo "status HTTP: $status"
+          cat /tmp/resposta.json
+          if [ "$status" -ge 300 ]; then
+            echo "notificação falhou"
+            exit 1
+          fi
