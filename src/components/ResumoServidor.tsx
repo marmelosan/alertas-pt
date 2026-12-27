@@ -5,7 +5,7 @@ import {
   obterUltimaAtualizacaoOficial,
 } from "@/lib/alertas-server";
 import { paraSlug } from "@/lib/slug";
-import { tempoRelativo } from "@/lib/tempo";
+import { tempoRelativo, formatarDataHora } from "@/lib/tempo";
 
 const TOPO_CONCELHOS = 5;
 
@@ -45,7 +45,8 @@ export async function ResumoServidor() {
           : "Sem falhas ativas reportadas neste momento."}
         {concelhosProgramados.length > 0 &&
           ` ${concelhosProgramados.length} ${concelhosProgramados.length === 1 ? "concelho tem" : "concelhos têm"} cortes de luz programados pela E-Redes.`}
-        {ultimaAtualizacao && ` Dados oficiais atualizados ${tempoRelativo(ultimaAtualizacao)}.`}
+        {ultimaAtualizacao &&
+          ` Dados oficiais atualizados às ${formatarDataHora(ultimaAtualizacao)} (${tempoRelativo(ultimaAtualizacao)}).`}
       </p>
       {topConcelhos.length > 0 && (
         <p className="mt-1">

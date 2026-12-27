@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Zap, Droplet } from "lucide-react";
+import { Zap, Droplet, AlertTriangle } from "lucide-react";
 import type { TipoServico } from "@/types/alerta";
 import { geocodificarInverso } from "@/lib/geo";
 import { registarEtapaReporte, registarErroReporte } from "@/lib/analytics";
@@ -148,6 +148,11 @@ export function FormularioReporte({
       </label>
 
       {erro && <p className="text-sm text-red-600 dark:text-red-400">{erro}</p>}
+
+      <p className="flex items-start gap-1.5 text-xs text-red-700 dark:text-red-400">
+        <AlertTriangle size={13} className="mt-0.5 shrink-0" aria-hidden />
+        Cabos caídos ou perigo imediato? Liga já o <strong>112</strong>.
+      </p>
 
       <div className="flex gap-2 pt-1">
         <button
