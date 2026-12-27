@@ -18,8 +18,10 @@ export function formatarDuracao(inicioIso: string, fimIso: string): string {
   return `${horas}h ${minutos}min`;
 }
 
+/** Fixa Europe/Lisbon de propósito — os servidores correm em UTC, e sem isto a hora mostrada ficava errada no horário de verão (WEST = UTC+1). */
 export function formatarDataHora(iso: string): string {
   return new Date(iso).toLocaleString("pt-PT", {
+    timeZone: "Europe/Lisbon",
     day: "2-digit",
     month: "2-digit",
     hour: "2-digit",
