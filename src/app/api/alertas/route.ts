@@ -8,6 +8,15 @@ const LIMITE_REPORTES_IP = 6; // mais folgado — um IP pode ser várias pessoas
 const JANELA_MINUTOS = 10;
 
 /**
+ * A fila offline (fila-offline.ts) reenvia sozinha ao voltar a rede; se o
+ * mesmo item chegar aqui duas vezes (duas abas abertas, ou uma corrida
+ * entre o reenvio automático e o evento "online") isto evita criar duas
+ * linhas para o mesmo reporte — devolve a já existente em vez de inserir
+ * outra vez.
+ */
+const JANELA_DEDUP_SEGUNDOS = 120;
+
+/**
  * Privacidade: arredonda a 3 casas decimais (~100m) antes de guardar —
  * mostra o quarteirão/rua, nunca a casa exata de quem reportou. O mesmo
  * princípio do Faltou ("só mostra a localidade"), aplicado no servidor
@@ -137,6 +146,27 @@ export async function POST(req: NextRequest) {
       } else {
         await supabase.from("limitador_ip").insert({ ip_hash: ipHash });
       }
+    }
+
+    const desdeDedup = new Date(Date.now() - JANELA_DEDUP_SEGUNDOS * 1000).toISOString();
+    const { data: existente, error: erroDedup } = await supabase
+      .from("alertas")
+      .select()
+      .eq("client_id", clientId)
+      .eq("concelho", (corpo.concelho as string).trim().slice(0, 100))
+      .eq("tipo_servico", corpo.tipo_servico)
+      .eq("origem", "comunidade")
+      .gte("criado_em", desdeDedup)
+      .order("criado_em", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (erroDedup) {
+      console.error("[api/alertas] erro a verificar duplicados:", erroDedup);
+      // falha a verificar não deve impedir o reporte — pior caso é a
+      // mesma proteção que já existia antes desta alteração
+    } else if (existente) {
+      return NextResponse.json(existente, { status: 200 });
     }
 
     const { data, error } = await supabase
