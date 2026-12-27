@@ -18,9 +18,9 @@ const inter = Inter({
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? "https://foiabaixo.vercel.app";
 
-const TITULO_SITE = "Foi Abaixo — falhas de água e luz em Portugal";
+const TITULO_SITE = "Falha de luz ou água agora? Mapa de falhas hoje | Foi Abaixo";
 const DESCRICAO_SITE =
-  "Foi abaixo aí também? Mapa colaborativo de falhas de água e eletricidade em Portugal, com dados oficiais da E-Redes e reportes da comunidade.";
+  "Falha de luz ou falta de água agora? Vê o mapa de falhas em Portugal, com dados oficiais da E-Redes e reportes da comunidade — sem conta, grátis.";
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),

@@ -52,10 +52,11 @@ export default async function Home() {
                 <Zap size={28} className="hidden shrink-0 fill-amber-500 text-amber-500 sm:block" aria-hidden />
                 <Droplet size={20} className="-ml-1.5 shrink-0 fill-sky-500 text-sky-500 sm:hidden" aria-hidden />
                 <Droplet size={28} className="-ml-2 hidden shrink-0 fill-sky-500 text-sky-500 sm:block" aria-hidden />
-                Foi abaixo aí também?
+                Falha de luz ou água agora?
               </h1>
               <p className="line-clamp-1 max-w-md text-xs text-stone-600 sm:line-clamp-none sm:text-base dark:text-stone-400">
-                Vê e avisa a tua zona — água e luz, cruzado com dados oficiais da E-Redes. Sem conta, sem apps, grátis.
+                Foi abaixo aí também? Vê e avisa a tua zona, cruzado com dados oficiais da E-Redes. Sem conta, sem
+                apps, grátis.
               </p>
             </div>
           </div>
