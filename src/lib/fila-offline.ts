@@ -35,6 +35,14 @@ export function contarFila(): number {
   return lerFila().length;
 }
 
+// `tentarEnviarFila` (MapaAlertas.tsx) chama isto ao montar E a cada evento
+// "online" — os dois podem disparar quase ao mesmo tempo com rede
+// instável. Sem este bloqueio, as duas chamadas liam a mesma fila ainda
+// não vazia (só era limpa no fim) e enviavam o mesmo reporte duas vezes,
+// cada envio a criar uma linha nova — via-se como reportes "duplicados"
+// no mesmo concelho à mesma hora.
+let aProcessar = false;
+
 /**
  * Tenta reenviar tudo o que está na fila. Cada item com sucesso sai da
  * fila; falhas (sem rede outra vez, ou erro real do servidor) ficam lá
@@ -42,33 +50,50 @@ export function contarFila(): number {
  * sozinhos (ex.: 400 de validação), esses são descartados.
  */
 export async function processarFila(): Promise<{ enviados: number; restantes: number }> {
-  const fila = lerFila();
-  if (fila.length === 0) return { enviados: 0, restantes: 0 };
+  if (aProcessar) return { enviados: 0, restantes: contarFila() };
+  aProcessar = true;
 
-  const aManter: ItemFila[] = [];
-  let enviados = 0;
+  try {
+    const fila = lerFila();
+    if (fila.length === 0) return { enviados: 0, restantes: 0 };
 
-  for (const item of fila) {
-    try {
-      const res = await fetch("/api/alertas", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(item),
-      });
+    // Limpa já, antes de qualquer pedido de rede — uma segunda chamada
+    // concorrente (mesmo que escape ao `aProcessar`, ex.: timing exato do
+    // "online") encontra a fila vazia em vez de reenviar os mesmos itens.
+    guardarFila([]);
 
-      if (res.ok) {
-        enviados++;
-      } else if (res.status >= 500 || res.status === 429) {
-        // falha temporária do servidor — tenta outra vez mais tarde
+    const aManter: ItemFila[] = [];
+    let enviados = 0;
+
+    for (const item of fila) {
+      try {
+        const res = await fetch("/api/alertas", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(item),
+        });
+
+        if (res.ok) {
+          enviados++;
+        } else if (res.status >= 500 || res.status === 429) {
+          // falha temporária do servidor — tenta outra vez mais tarde
+          aManter.push(item);
+        }
+        // 4xx que não seja 429: dados inválidos, nunca vai funcionar — descarta
+      } catch {
+        // ainda sem rede — mantém para a próxima tentativa
         aManter.push(item);
       }
-      // 4xx que não seja 429: dados inválidos, nunca vai funcionar — descarta
-    } catch {
-      // ainda sem rede — mantém para a próxima tentativa
-      aManter.push(item);
     }
-  }
 
-  guardarFila(aManter);
-  return { enviados, restantes: aManter.length };
+    if (aManter.length > 0) {
+      // Junta aos itens que, entretanto, possam ter sido adicionados à
+      // fila por um novo reporte feito enquanto este processamento corria.
+      guardarFila([...lerFila(), ...aManter]);
+    }
+
+    return { enviados, restantes: contarFila() };
+  } finally {
+    aProcessar = false;
+  }
 }
