@@ -448,7 +448,20 @@ export async function sincronizarEredes(): Promise<ResultadoSincronizacao> {
         ignorados++;
         continue;
       }
-      lote.push(alerta);
+      // A Opendatasoft pagina este dataset por offset sem nenhuma ordenação
+      // explícita — como é um dataset ao vivo, um registo pode mudar de
+      // página a meio da paginação (obterTodosOsRegistos) e acabar
+      // duplicado na lista final, com o mesmo external_id duas vezes. Um
+      // único comando de upsert com duas linhas para a mesma chave dá
+      // sempre erro no Postgres ("ON CONFLICT DO UPDATE command cannot
+      // affect row a second time") e perde o lote inteiro — substituir em
+      // vez de empilhar evita isso, independentemente da causa exata.
+      const duplicadoNoLote = lote.findIndex((a) => a.external_id === alerta.external_id);
+      if (duplicadoNoLote === -1) {
+        lote.push(alerta);
+      } else {
+        lote[duplicadoNoLote] = alerta;
+      }
 
       // Grava em lotes de TAMANHO_LOTE, em vez de um a um (demasiadas
       // viagens de ida e volta à base de dados, mesmo sem nenhuma espera
