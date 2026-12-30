@@ -6,6 +6,20 @@ import { concelhoPorCoordenadas, ehConcelhoValido } from "@/lib/concelhos-valido
 
 type SupabaseServiceClient = ReturnType<typeof getSupabaseServiceClient>;
 type CacheGeocodificacao = Map<string, { lat: number; lon: number; concelho: string; freguesia: string | null }>;
+/** Código postal → quando foi a última tentativa que falhou (ver JANELA_RETENTATIVA_FALHA_DIAS). */
+type FalhasGeocodificacao = Map<string, string>;
+
+/**
+ * Sem isto, uma falha de geocodificação nunca ficava registada em lado
+ * nenhum — a corrida seguinte tentava exatamente o mesmo código postal
+ * outra vez, gastando nele o orçamento todo (ORCAMENTO_GEOCODIFICACAO_NOVA)
+ * e nunca sobrando nada para os códigos novos a seguir na lista. Visto em
+ * produção: o mesmo grupo de ~80 registos por geocodificar, 3 dias
+ * seguidos, sem nunca diminuir. 7 dias dá tempo de sobra para a causa ser
+ * só transitória (LocationIQ em baixo, rate limit) sem bloquear para
+ * sempre um código genuinamente não encontrado.
+ */
+const JANELA_RETENTATIVA_FALHA_DIAS = 7;
 
 /**
  * Mapeamento confirmado em 2026-10-29 contra a API real do dataset
@@ -134,6 +148,7 @@ async function prepararAlerta(
   datasetId: string,
   registo: RegistoOpendatasoft,
   cacheGeocodificacao: CacheGeocodificacao,
+  falhasGeocodificacao: FalhasGeocodificacao,
   supabase: SupabaseServiceClient,
   orcamentoGeocodificacao: OrcamentoGeocodificacao
 ): Promise<AlertaOficialPreparado | null> {
@@ -160,19 +175,29 @@ async function prepararAlerta(
     freguesia = freguesiaBruta ? String(freguesiaBruta) : null;
   } else if (typeof codigoPostal === "string") {
     const cacheHit = cacheGeocodificacao.get(codigoPostal);
+    const falhaAnterior = falhasGeocodificacao.get(codigoPostal);
+    const diasDesdeFalha = falhaAnterior ? (Date.now() - new Date(falhaAnterior).getTime()) / 86_400_000 : Infinity;
+
     if (cacheHit) {
       ({ lat, lon, concelho, freguesia } = cacheHit);
+    } else if (diasDesdeFalha < JANELA_RETENTATIVA_FALHA_DIAS) {
+      // Já sabemos que este código postal falhou há pouco tempo — não
+      // vale a pena gastar orçamento nem fazer outro pedido à LocationIQ
+      // só para chegar à mesma conclusão. Sem isto, era exatamente este
+      // código (e outros iguais) que esgotavam o orçamento da corrida
+      // sempre primeiro, run after run, sem nunca sobrar nada para os
+      // códigos novos a seguir na lista.
+      return null;
     } else {
       // Este dataset nunca vem com geo_point_2d — passa SEMPRE por aqui
-      // para um código postal nunca visto. Sem orçamento, um dia com
-      // muitos códigos novos de uma vez esgota sozinho o limite de 60s da
-      // Vercel só em sleeps (FUNCTION_INVOCATION_TIMEOUT real, visto em
-      // produção em 2026-11) — e como nada fica gravado nesse caso, a
-      // corrida seguinte tenta exatamente os mesmos códigos e falha outra
-      // vez, indefinidamente. Esgotado o orçamento desta corrida, ignora o
-      // resto (fica "programado"/"ativo" com os dados antigos, ou some do
-      // feed e a corrida seguinte, ≤6h depois, apanha-o) em vez de arriscar
-      // a função inteira morrer sem gravar nada.
+      // para um código postal nunca visto (ou cuja última falha já passou
+      // da janela de repetição). Sem orçamento, um dia com muitos códigos
+      // novos de uma vez esgota sozinho o limite de 60s da Vercel só em
+      // sleeps (FUNCTION_INVOCATION_TIMEOUT real, visto em produção em
+      // 2026-11). Esgotado o orçamento desta corrida, ignora o resto (fica
+      // "programado"/"ativo" com os dados antigos, ou some do feed e a
+      // corrida seguinte, ≤6h depois, apanha-o) em vez de arriscar a
+      // função inteira morrer sem gravar nada.
       if (orcamentoGeocodificacao.restante <= 0) {
         console.warn(
           `[eredes-sync] orçamento de geocodificação desta corrida esgotado, a adiar código postal "${codigoPostal}" para a próxima`
@@ -192,6 +217,22 @@ async function prepararAlerta(
       const loc = await geocodificarCodigoPostal(codigoPostal);
       if (!loc) {
         console.warn(`[eredes-sync] não consegui geocodificar o código postal "${codigoPostal}"`, registo);
+        // Regista a falha — na tabela (para as próximas corridas) e já em
+        // memória (para o resto desta corrida, caso outro registo mais à
+        // frente na lista partilhe o mesmo código postal).
+        const agora = new Date().toISOString();
+        falhasGeocodificacao.set(codigoPostal, agora);
+        const { error: erroFalha } = await supabase.from("geocodificacao_cp").upsert({
+          codigo_postal: codigoPostal,
+          latitude: null,
+          longitude: null,
+          concelho: null,
+          freguesia: null,
+          falhou_em: agora,
+        });
+        if (erroFalha) {
+          console.warn(`[eredes-sync] não consegui registar a falha do código postal "${codigoPostal}"`, erroFalha);
+        }
         return null;
       }
       lat = loc.latitude;
@@ -210,6 +251,7 @@ async function prepararAlerta(
         longitude: lon,
         concelho,
         freguesia,
+        falhou_em: null,
       });
       if (erroCache) {
         console.warn(`[eredes-sync] não consegui guardar a cache do código postal "${codigoPostal}"`, erroCache);
@@ -323,17 +365,23 @@ export interface ResultadoSincronizacao {
 export async function sincronizarEredes(): Promise<ResultadoSincronizacao> {
   const supabase = getSupabaseServiceClient();
   const cacheGeocodificacao: CacheGeocodificacao = new Map();
+  const falhasGeocodificacao: FalhasGeocodificacao = new Map();
 
-  // Pré-carrega tudo o que já foi geocodificado em sincronizações
-  // anteriores — é isto que evita voltar a pedir à LocationIQ um código
-  // postal que já conhecemos, em vez de recomeçar do zero sempre.
+  // Pré-carrega tudo o que já foi geocodificado (ou já se sabe que falha)
+  // em sincronizações anteriores — é isto que evita voltar a pedir à
+  // LocationIQ um código postal que já conhecemos, em vez de recomeçar do
+  // zero sempre.
   const { data: cacheGuardada, error: erroCacheGuardada } = await supabase
     .from("geocodificacao_cp")
-    .select("codigo_postal, latitude, longitude, concelho, freguesia");
+    .select("codigo_postal, latitude, longitude, concelho, freguesia, falhou_em");
   if (erroCacheGuardada) {
     console.warn("[eredes-sync] não consegui carregar a cache de geocodificação guardada", erroCacheGuardada);
   }
   for (const linha of cacheGuardada ?? []) {
+    if (linha.latitude === null || linha.longitude === null) {
+      if (linha.falhou_em) falhasGeocodificacao.set(linha.codigo_postal, linha.falhou_em);
+      continue;
+    }
     cacheGeocodificacao.set(linha.codigo_postal, {
       lat: linha.latitude,
       lon: linha.longitude,
@@ -388,7 +436,14 @@ export async function sincronizarEredes(): Promise<ResultadoSincronizacao> {
       // esta corrida não teve orçamento para o geocodificar ainda.
       idsAtuaisTodos.add(gerarExternalId(datasetId, registo));
 
-      const alerta = await prepararAlerta(datasetId, registo, cacheGeocodificacao, supabase, orcamentoGeocodificacao);
+      const alerta = await prepararAlerta(
+        datasetId,
+        registo,
+        cacheGeocodificacao,
+        falhasGeocodificacao,
+        supabase,
+        orcamentoGeocodificacao
+      );
       if (!alerta) {
         ignorados++;
         continue;
